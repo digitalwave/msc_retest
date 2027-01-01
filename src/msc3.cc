@@ -29,7 +29,7 @@ void showhelp(const char * name) {
 
 int main(int argc, char ** argv) {
     RegexBase *re;
-    char rcerror[100];
+    char rcerror[100] = "";
     char * patternfile = NULL, * subjectfile = NULL;
     char c;
     int icnt = 1, rc = 0;
@@ -224,7 +224,7 @@ int main(int argc, char ** argv) {
         if (rc == 0) {
             rc = -1;
         }
-        translate_error(use_old_pcre, rc, rcerror);
+        translate_error(use_old_pcre, rc, rcerror, sizeof(rcerror));
         debugvalue(debuglevel, std::string("RESULT"), std::string(""));
         if (quiet == 0) {
             std::cout << patternfile << " - time elapsed: " << ts_diff.tv_sec << "." << std::fixed << std::setfill('0') << std::setw(9) << ts_diff.tv_nsec << ", match value: " << rcerror << std::endl;

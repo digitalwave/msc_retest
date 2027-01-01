@@ -14,17 +14,15 @@
 #include <pcre2.h>
 #include <string.h>
 #include <stdlib.h>
-#ifndef __cplusplus
 #include <stdio.h>
-#endif
 
 #ifdef __cplusplus
-extern "C" void translate_error(int, int, char *);
+extern "C" void translate_error(int, int, char *, size_t);
 extern "C" int compare_ld (const void *, const void *);
 extern "C" long double calc_std_deviation(const long double *, const int, const long double);
 extern "C" void show_stat(long double *, int);
 #else
-void translate_error(int, int, char *);
+void translate_error(int, int, char *, size_t);
 void show_stat(long double *, int);
 #endif
 

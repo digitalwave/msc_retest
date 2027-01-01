@@ -147,7 +147,7 @@ int main(int argc, char **argv) {
     int subject_length;
     int rc = 0, i, icnt = 1;
     int pijit; // cppcheck-suppress unusedVariable
-    char rcerror[100];
+    char rcerror[100] = "";
     char c;
     int ci;
     int use_jit = 0;
@@ -589,7 +589,7 @@ int main(int argc, char **argv) {
 
         clock_gettime(CLOCK_REALTIME, &ts_after);
         timespec_diff(&ts_after, &ts_before, &ts_diff);
-        translate_error(use_old_pcre, rc, rcerror);
+        translate_error(use_old_pcre, rc, rcerror, sizeof(rcerror));
         debuglabel(debuglevel, "RESULT");
         if (quiet == 0) {
             printf("%s - time elapsed: %ld.%09ld, match value: %s\n", patternfile, (long int)ts_diff.tv_sec, (long int)ts_diff.tv_nsec, rcerror);
