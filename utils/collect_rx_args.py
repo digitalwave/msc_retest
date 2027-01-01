@@ -24,8 +24,16 @@ class Check(object):
         for d in self.data:
             if d['type'].lower() != "secrule":
                 continue
+            # an operator argument without operator name is a regex too:
+            # `SecRule ARGS "foo"` is the same as `SecRule ARGS "@rx foo"`
             if d['operator'] == "@rx":
                 patterns.append(d['operator_argument'])
+            elif d['operator'] == "":
+                # the parser leaves the negation mark in the argument here
+                arg = d['operator_argument']
+                if arg.startswith("!"):
+                    arg = arg[1:].lstrip()
+                patterns.append(arg)
             if "actions" in d:
                 act_idx = 0
                 if self.chained == True:

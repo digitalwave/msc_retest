@@ -53,7 +53,7 @@ struct SMatchCapture {
 
 class RegexBase {
  public:
-    RegexBase(const std::string& pattern_, int debuglevel, bool ignoreCase = false);
+    RegexBase(const std::string& pattern_, int debuglevel, bool ignoreCase = false, bool multiLine = true);
     virtual ~RegexBase() {};
     const std::string pattern;
     // m_debuglevel: not part of original code:
@@ -71,7 +71,7 @@ class RegexBase {
 #ifdef WITH_OLD_PCRE
 class Regex: public RegexBase {
  public:
-    explicit Regex(const std::string& pattern_, int debuglevel, bool ignoreCase = false);
+    explicit Regex(const std::string& pattern_, int debuglevel, bool ignoreCase = false, bool multiLine = true);
     ~Regex() override;
 
     RegexResult searchOneMatch(const std::string& s, std::vector<SMatchCapture>& captures, unsigned long match_limit = 0) const override;
@@ -85,7 +85,7 @@ class Regex: public RegexBase {
 
 class Regexv2: public RegexBase {
  public:
-    explicit Regexv2(const std::string& pattern_, int debuglevel, bool ignoreCase = false);
+    explicit Regexv2(const std::string& pattern_, int debuglevel, bool ignoreCase = false, bool multiLine = true);
     ~Regexv2() override;
 
     RegexResult searchOneMatch(const std::string& s, std::vector<SMatchCapture>& captures, unsigned long match_limit = 0) const override;

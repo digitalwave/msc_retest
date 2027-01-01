@@ -1,5 +1,10 @@
 SUBDIRS = src
 dist_doc_DATA = README
+EXTRA_DIST = tests/run-tests.sh
+
+# regression tests: compare the tools with the behavior of the @rx operator
+check-local:
+	$(SHELL) $(top_srcdir)/tests/run-tests.sh $(top_builddir)/src
 
 cppcheck:
 	@cppcheck \
