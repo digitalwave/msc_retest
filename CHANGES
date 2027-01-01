@@ -1,3 +1,40 @@
+v2.0 - 2027-01-01
+-----------------
+  * pcre4msc2 (PCRE2 engine) follows the @rx operator of mod_security2 again:
+    * compile with PCRE2_DOLLAR_ENDONLY instead of PCRE2_MULTILINE
+    * match without PCRE2_NOTEMPTY
+    * the match limit and the match limit recursion are always set
+      (default: 1000), not only if -m / -r was given
+    * the result is "OVECTOR OUT OF SPACE" if there are more than 15
+      captured substrings, like in msc_regexec_ex()
+    * the match data is created and freed at every run (fixes a memory
+      leak with -n)
+  * pcre4msc2: the subject can contain NUL bytes
+  * pcre4msc2: fixed the captures and the ovector in the detailed (-d)
+    output of the PCRE2 engine, fixed an out-of-bounds read there
+  * pcre4msc3: new -e option, emulates libmodsecurity3 which was built
+    with --enable-regex-dollar-endonly
+  * pcre4msc3 (old PCRE engine): use PCRE_STUDY_EXTRA_NEEDED as the
+    original code does; without it the match limit was ignored if
+    pcre_study() had nothing to return
+  * pcre4msc3: exit with error if a file can't be opened
+  * pcre4msc3: the result is "REGEX ERROR" if the engine returned an
+    error other than the match limit
+  * Both tools refuse a directory as pattern or subject file
+  * pcre4msc2: warn if -j was given, but the pattern can't be compiled
+    by the JIT
+  * pcre4msc3: the pattern ends at the first CR, as in pcre4msc2
+  * pcre4msc3: the error message is not part of the measured time
+  * Fixed the median in the statistics and an out-of-bounds read with -n 2
+  * Fixed the result message of the PCRE2 engine: it was uninitialized if
+    there was no match or the match limit was reached
+  * Strict check of the numeric arguments; -m and -r accept 0 .. INT_MAX
+  * Fixed option parsing on platforms where `char` is unsigned
+  * Use CLOCK_MONOTONIC for the measurement
+  * utils/collect_rx_args.py: collect the implicit @rx arguments too
+  * Added regression tests (make check)
+  * The headers are part of the source tarball (make dist)
+
 v0.5 - YYYY-MM-DD
 -----------------
   * Added pcre2 support to pcre4msc3

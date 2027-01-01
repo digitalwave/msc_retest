@@ -55,6 +55,14 @@ limit match, limit match recursion
 * you can overwrite these values with `--enable-pcre-match-limit=N` and `--enable-pcre-match-limit-recursion=N`
 * you can disable these features with `--enable-pcre-match-limit=no` and `--enable-pcre-match-limit-recursion=no`
 * libmodsecurity3 also supports only `match_limit` but not the `match_limit_recursion`
+* both tools use `1000` as default for these limits - this is the value in the recommended configuration (`SecPcreMatchLimit`, `SecPcreMatchLimitRecursion`) of both engines. You can change them with `-m` and `-r`; `0` means that the tool doesn't set the limit, and the default of the PCRE library will be used. In case of libmodsecurity3 this is what happens if `SecPcreMatchLimit` is not set, in case of mod_security2 only if it was built with `--enable-pcre-match-limit=no` (and `--enable-pcre-match-limit-recursion=no`).
+
+Compile and match options
+-------------------------
+
+* mod_security2 compiles the argument of `@rx` with `DOTALL` and `DOLLAR_ENDONLY`: the `$` matches only at the very end of the subject
+* libmodsecurity3 compiles it with `DOTALL` and `MULTILINE`: the `^` and `$` match at every line of the subject. If the library was built with `--enable-regex-dollar-endonly`, then it uses the same options as mod_security2 - you can emulate this with the `-e` option of `pcre4msc3`
+* none of them uses any option for the match itself
 
 Here you can find more information about [pcre_study](https://www.pcre.org/original/doc/html/pcre_study.html), and [pcrejit](https://www.pcre.org/original/doc/html/pcrejit.html#SEC1). Also you can find some useful information about recursion limits [here](https://www.pcre.org/original/doc/html/pcreapi.html).
 
@@ -64,6 +72,10 @@ Capture patterns with OVECTOR
 If `pcre_exec()` matches a regular expression against a given subject string, then it collects the sub-patterns. The offsets values will stored in a vector of integers - this is the OVECTOR. It's very important, that the length if this vector must be divide by 3 (the correct values could be multiple of 3). It's important how long of this vector, this value determines the number of possible sub-patterns.
 
 Both versions uses a precompiled value, mod_security2 uses 30, libmodsecurity3 uses 900. You can change these values only if you modify the source and recompile it again.
+
+If the vector is too small for the captured sub-patterns, then the result of `pcre4msc2` is `OVECTOR OUT OF SPACE`. With the old PCRE engine this happens above 10 items (the whole match and 9 sub-patterns), with PCRE2 above 15 items. Note, that mod_security2 handles this result as a match, just without captured values.
+
+The number in the `SUBJECT MATCHED N TIMES` message can be different in the two tools: `pcre4msc2` shows the return value of the engine, `pcre4msc3` shows the number of the captured items, and - like libmodsecurity3 - it skips the sub-patterns which did not take part in the match.
 
 These information are very important to understand, why and how works the tools.
 
@@ -128,6 +140,11 @@ echo $?
 
 `src/pcre4msc3` works as same way.
 
+Tests
+-----
+
+After the build you can run the regression tests with `make check`, or directly: `tests/run-tests.sh src`.
+
 Extra options
 -------------
 
@@ -143,10 +160,13 @@ Based on the [information](#Useful%20information':ignore') above, now let's see 
 |   `-r` | yes              | match lim. rec.  |     supported | not supported |
 |   `-t` | yes              | exec. time lim.  |     supported |     supported |
 |   `-d` | no               | show details     |     supported |     supported |
+|   `-e` | no               | `$` matches only at the very end | not needed | supported |
 |   `-1` | no               | use pcre3 if av. |     supported |     supported |
 |   `-q` | no               | hide timing info |     supported |     supported |
 
 and `-h` of course.
+
+**Note about `-d`:** the detailed output writes the pattern and the subject to the terminal as they are, without any escaping. If the subject comes from an untrusted source (eg. a captured attack payload), then it can contain terminal escape sequences or other control characters. In this case don't send the output directly to your terminal, use a filter which makes these bytes visible, eg. `src/pcre4msc2 -d pattern.txt subject.txt | cat -v`.
 
 Examples
 --------
