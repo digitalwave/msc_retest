@@ -273,7 +273,7 @@ static long double calc_std_deviation(const long double * arr, const int n, cons
 
 void show_stat(long double * ld_diffs, int icnt) {
 
-    if (icnt == 0) {
+    if (ld_diffs == NULL || icnt <= 0) {
         return;
     }
 
@@ -295,13 +295,17 @@ void show_stat(long double * ld_diffs, int icnt) {
 
     ld_mean = ld_sums / (double)icnt;
 
+    /* the array is sorted and the indexes are 0 based:
+     *   odd count  -> the middle item
+     *   even count -> the mean of the two middle items
+     */
     if (icnt%2 == 1) {
-        ld_med = ld_diffs[(icnt/2)+1];
+        ld_med = ld_diffs[icnt/2];
     }
     else {
         long double ldtemp[2];
-        ldtemp[0] = ld_diffs[(icnt/2)];
-        ldtemp[1] = ld_diffs[(icnt/2)+1];
+        ldtemp[0] = ld_diffs[(icnt/2)-1];
+        ldtemp[1] = ld_diffs[(icnt/2)];
         ld_med = ldtemp[0] + ((ldtemp[1]-ldtemp[0])/2.0);
     }
 
