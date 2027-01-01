@@ -24,6 +24,8 @@ void showhelp(const char * name) {
 #ifdef WITH_OLD_PCRE
     std::cout << "\t-1  \tuse OLD PCRE engine." << std::endl;
 #endif
+    std::cout << "\t-e  \tUse DOLLAR_ENDONLY instead of MULTILINE, like a libmodsecurity3" << std::endl;
+    std::cout << "\t    \twhich was built with --enable-regex-dollar-endonly." << std::endl;
     std::cout << "\t-d  \tShow detailed information." << std::endl;
     std::cout << std::endl;
 }
@@ -40,6 +42,8 @@ int main(int argc, char ** argv) {
     int use_old_pcre = 0;
     int match_limit = 1000;
     int quiet = 0;
+    bool multiline = true;   // default of libmodsecurity3
+    int exit_status = EXIT_SUCCESS;
 
     struct timespec ts_before, ts_after, ts_diff;
     std::vector<long double> ld_diffs;
@@ -49,7 +53,7 @@ int main(int argc, char ** argv) {
       return EXIT_FAILURE;
     }
 
-    while ((c = getopt (argc, argv, "hn:m:t:d1q")) != -1) {
+    while ((c = getopt (argc, argv, "hn:m:t:de1q")) != -1) {
         switch (c) {
             case 'h':
                 showhelp(argv[0]);
@@ -74,6 +78,9 @@ int main(int argc, char ** argv) {
                 break;
             case 'd':
                 debuglevel = 1;
+                break;
+            case 'e':
+                multiline = false;
                 break;
 #ifdef WITH_OLD_PCRE
             case '1':
@@ -139,6 +146,12 @@ int main(int argc, char ** argv) {
     std::string pattern;
     if (pattf && !is_directory(patternfile)) {
         getline(pattf, pattern);
+        // the pattern is one line: it ends at the first CR too (eg. the
+        // CRLF line ending), as in pcre4msc2
+        size_t crpos = pattern.find('\r');
+        if (crpos != std::string::npos) {
+            pattern.erase(crpos);
+        }
     }
     else {
         std::cerr << "Can't open file: " << patternfile << std::endl;
@@ -177,11 +190,11 @@ int main(int argc, char ** argv) {
 
 #ifdef WITH_OLD_PCRE
     if (use_old_pcre == 1) {
-        re = new Regex(pattern, debuglevel);
+        re = new Regex(pattern, debuglevel, false, multiline);
     }
     else {
 #endif
-        re = new Regexv2(pattern, debuglevel);
+        re = new Regexv2(pattern, debuglevel, false, multiline);
 #ifdef WITH_OLD_PCRE
     }
 #endif
@@ -202,6 +215,13 @@ int main(int argc, char ** argv) {
 
         captures.clear();
         RegexResult res = re->searchOneMatch(subject, captures, match_limit);
+        rc = captures.size();
+
+        clock_gettime(CLOCK_REALTIME, &ts_after);
+        timespec_diff(&ts_after, &ts_before, &ts_diff);
+
+        // report the errors after the measurement, the output is not part of it;
+        // libmodsecurity3 handles these cases as "no match" and logs the error
         if (res != RegexResult::Ok) {
             if (res == RegexResult::ErrorMatchLimit) {
                 std::cerr << "Error: Match limit was reached." << std::endl;
@@ -209,16 +229,23 @@ int main(int argc, char ** argv) {
                 std::cerr << "Error: An error occurred during regex execution." << std::endl;
             }
         }
-        rc = captures.size();
-
-        clock_gettime(CLOCK_REALTIME, &ts_after);
-        timespec_diff(&ts_after, &ts_before, &ts_diff);
-        // minimal value of re->m_execrc is 0, this means no match
-        // in this case we have to decrease the valur for the correct message
+        // there is no capture: this means no match, or the match limit
+        // was reached; pass the right code for the message
         if (rc == 0) {
             rc = -1;
+            if (res == RegexResult::ErrorMatchLimit) {
+#ifdef WITH_OLD_PCRE
+                rc = (use_old_pcre == 1) ? PCRE_ERROR_MATCHLIMIT : PCRE2_ERROR_MATCHLIMIT;
+#else
+                rc = PCRE2_ERROR_MATCHLIMIT;
+#endif
+            }
         }
         translate_error(use_old_pcre, rc, rcerror, sizeof(rcerror));
+        if (res == RegexResult::ErrorOther) {
+            // not a "no match": the engine returned an other error
+            snprintf(rcerror, sizeof(rcerror), "REGEX ERROR");
+        }
         debugvalue(debuglevel, std::string("RESULT"), std::string(""));
         if (quiet == 0) {
             std::cout << patternfile << " - time elapsed: " << ts_diff.tv_sec << "." << std::fixed << std::setfill('0') << std::setw(9) << ts_diff.tv_nsec << ", match value: " << rcerror << std::endl;
@@ -229,7 +256,7 @@ int main(int argc, char ** argv) {
     }
 
     if (icnt > 1) {
-        show_stat(&ld_diffs[0], icnt);
+        show_stat(ld_diffs.data(), (int)ld_diffs.size());
     }
 
     // show captured substrings if debug was set
@@ -262,12 +289,12 @@ int main(int argc, char ** argv) {
 
     if (time_limit > 0.0) {
         if (((double)ts_diff.tv_sec + ((double)(ts_diff.tv_nsec))/1000000000.0) > time_limit) {
-            return EXIT_FAILURE;
+            exit_status = EXIT_FAILURE;
         }
     }
 
     delete(re);
 
-    return EXIT_SUCCESS;
+    return exit_status;
 }
 

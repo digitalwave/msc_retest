@@ -8,10 +8,19 @@
 #include <string>
 
 
+#ifdef WITH_OLD_PCRE
+// NOTE: as in the original code, PCRE_STUDY_EXTRA_NEEDED is added so studying
+// always yields a pcre_extra structure; the match limit is set through a copy
+// of that structure at runtime. Without it the limit would be silently ignored
+// when pcre_study() has nothing to return.
+#ifndef PCRE_STUDY_EXTRA_NEEDED
+#define PCRE_STUDY_EXTRA_NEEDED 0
+#endif
 #if PCRE_CONFIG_JIT
-#define pcre_study_opt PCRE_STUDY_JIT_COMPILE
+#define pcre_study_opt PCRE_STUDY_JIT_COMPILE | PCRE_STUDY_EXTRA_NEEDED
 #else
-#define pcre_study_opt 0
+#define pcre_study_opt PCRE_STUDY_EXTRA_NEEDED
+#endif
 #endif
 
 void debugvalue(int debuglevel, const std::string &label, const std::string &value) {
@@ -24,21 +33,23 @@ void debugvalue(int debuglevel, const std::string &label, const std::string &val
     }
 }
 
-RegexBase::RegexBase(const std::string& pattern_, int debuglevel, bool ignoreCase)
+RegexBase::RegexBase(const std::string& pattern_, int debuglevel, bool ignoreCase, bool multiLine)
     : pattern(pattern_.empty() ? ".*" : pattern_),
     m_debuglevel(debuglevel),
     m_ovector {0},
     m_execrc(0) {
         (void)ignoreCase; // avoid unused parameter warning
+        (void)multiLine;  // avoid unused parameter warning
     };
 
 #ifdef WITH_OLD_PCRE
-Regex::Regex(const std::string& pattern_, int debuglevel, bool ignoreCase):
-    RegexBase::RegexBase(pattern_, debuglevel, ignoreCase) {
+Regex::Regex(const std::string& pattern_, int debuglevel, bool ignoreCase, bool multiLine):
+    RegexBase::RegexBase(pattern_, debuglevel, ignoreCase, multiLine) {
 
     const char *errptr = nullptr;
     int erroffset;
-    int flags = (PCRE_DOTALL|PCRE_MULTILINE);
+    // multiLine is false if the library was built with --enable-regex-dollar-endonly
+    int flags = PCRE_DOTALL | (multiLine ? PCRE_MULTILINE : PCRE_DOLLAR_ENDONLY);
 
     if (ignoreCase == true) {
         flags |= PCRE_CASELESS;
@@ -110,11 +121,13 @@ RegexResult Regex::searchOneMatch(const std::string& s, std::vector<SMatchCaptur
 #endif
 // end of old pcre implementation
 
-Regexv2::Regexv2(const std::string& pattern_, int debuglevel, bool ignoreCase):
-    RegexBase::RegexBase(pattern_, debuglevel, ignoreCase),
+Regexv2::Regexv2(const std::string& pattern_, int debuglevel, bool ignoreCase, bool multiLine):
+    RegexBase::RegexBase(pattern_, debuglevel, ignoreCase, multiLine),
     m_match_data(nullptr) {
     PCRE2_SPTR pcre2_pattern = reinterpret_cast<PCRE2_SPTR>(pattern.c_str());
-    uint32_t pcre2_options = (PCRE2_DOTALL|PCRE2_MULTILINE);
+    // multiLine is false if the library was built with --enable-regex-dollar-endonly
+    uint32_t pcre2_options = PCRE2_DOTALL |
+        (multiLine ? PCRE2_MULTILINE : PCRE2_DOLLAR_ENDONLY);
     if (ignoreCase) {
         pcre2_options |= PCRE2_CASELESS;
     }
