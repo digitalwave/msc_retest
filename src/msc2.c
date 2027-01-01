@@ -15,7 +15,7 @@
 #include <limits.h>
 #include "regexutils.h"
 
-#define OVECCOUNT 30    /* should be a multiple of 3 */
+#define OVECCOUNT 30    /* should be a multiple of 3; same as in msre_op_rx_execute() */
 #define FILESIZEMAX 131072
 
 void showhelp(const char * name) {
@@ -132,6 +132,64 @@ static char *strip_slashes(const char *start, int len) {
     return result;
 }
 
+/*
+  PCRE2 version of msc_regexec_ex() - see apache2/msc_pcre.c.
+
+  mod_security2 calls it through msc_regexec_capture() from
+  msre_op_rx_execute(): start offset is 0 and there is no match option.
+
+  The match data is created and destroyed at every call, the offsets
+  are copied into a vector of `int`, and the return value is 0 if the
+  vector is too small for the captured substrings. (The @rx operator
+  handles 0 as a match without captured substrings.)
+
+  `use_jit` emulates a build with WITH_PCRE_JIT.
+*/
+static int msc2_regexec_pcre2(const pcre2_code *re, pcre2_match_context *match_context,
+    int use_jit, int jit_compile_rc, const char *s, unsigned int slen,
+    int *ovector, int ovecsize)
+{
+    PCRE2_SPTR pcre2_s = (PCRE2_SPTR)s;
+    int pcre2_ret = 0;
+    pcre2_match_data *match_data;
+
+    match_data = pcre2_match_data_create_from_pattern(re, NULL);
+
+    if (use_jit == 1) {
+        if (jit_compile_rc == 0) {
+            pcre2_ret = pcre2_jit_match(re, pcre2_s, slen,
+                (PCRE2_SIZE)0, 0, match_data, match_context);
+        }
+        if (jit_compile_rc != 0 || pcre2_ret == PCRE2_ERROR_JIT_STACKLIMIT) {
+            pcre2_ret = pcre2_match(re, pcre2_s, slen,
+                (PCRE2_SIZE)0, PCRE2_NO_JIT, match_data, match_context);
+        }
+    }
+    else {
+        pcre2_ret = pcre2_match(re, pcre2_s, slen,
+            (PCRE2_SIZE)0, 0, match_data, match_context);
+    }
+
+    if (match_data != NULL) {
+        if (ovector != NULL) {
+            const PCRE2_SIZE *pcre2_ovector = pcre2_get_ovector_pointer(match_data);
+            if (pcre2_ovector != NULL) {
+                for (int i = 0; ((i < pcre2_ret) && ((i*2) <= ovecsize)); i++) {
+                    if ((i*2) < ovecsize) {
+                        ovector[2*i] = (int)pcre2_ovector[2*i];
+                        ovector[2*i+1] = (int)pcre2_ovector[2*i+1];
+                    }
+                }
+            }
+        }
+        pcre2_match_data_free(match_data);
+    }
+    if ((pcre2_ret*2) > ovecsize) {
+        return 0;
+    }
+    return pcre2_ret;
+}
+
 int main(int argc, char **argv) {
 #ifdef WITH_OLD_PCRE
     pcre *re = NULL;
@@ -143,7 +201,7 @@ int main(int argc, char **argv) {
     char subject[FILESIZEMAX+1] = "";
     int erroffset;
     size_t sterroffset;
-    int ovector[OVECCOUNT];
+    int ovector[OVECCOUNT] = {0};
     int subject_length;
     int rc = 0, i, icnt = 1;
     int pijit; // cppcheck-suppress unusedVariable
@@ -162,10 +220,9 @@ int main(int argc, char **argv) {
     int use_old_pcre = 0;
     int quiet = 0;
 
-    pcre2_code *pcre2;
+    pcre2_code *pcre2 = NULL;
     int error_number = 0;
     pcre2_match_context *match_context = NULL;
-    pcre2_match_data *match_data = NULL;
     int jit_compile_rc = 0; // cppcheck-suppress unreadVariable
 
 
@@ -442,8 +499,7 @@ int main(int argc, char **argv) {
         pcre2 = pcre2_compile(
             (const unsigned char *)escaped_pattern,
             PCRE2_ZERO_TERMINATED,
-            //PCRE2_DOTALL | PCRE2_DOLLAR_ENDONLY, /* options from re_operators */
-            PCRE2_DOTALL|PCRE2_MULTILINE,
+            PCRE2_DOTALL | PCRE2_DOLLAR_ENDONLY, /* options from msre_op_rx_param_init() */
             &error_number,
             &sterroffset,
             NULL
@@ -456,20 +512,27 @@ int main(int argc, char **argv) {
             return EXIT_FAILURE;
         }
 
-    #ifdef PCRE2_CONFIG_JIT
         if (use_jit == 1) {
+            uint32_t have_jit = 0;
+            // PCRE2_CONFIG_JIT is always defined, the library tells the truth
+            pcre2_config(PCRE2_CONFIG_JIT, &have_jit);
+            if (have_jit == 0) {
+                fprintf(stderr, "JIT is not available in this PCRE2 library\n");
+                return EXIT_FAILURE;
+            }
             jit_compile_rc = pcre2_jit_compile(pcre2, PCRE2_JIT_COMPLETE);
-            debugstr(debuglevel, "JIT", "available and enabled");
+            if (jit_compile_rc != 0) {
+                // as in mod_security2, the match falls back to the interpreter
+                fprintf(stderr, "Regex does not support JIT (%d)\n", jit_compile_rc);
+                debugstr(debuglevel, "JIT", "enabled, but the regex does not support it");
+            }
+            else {
+                debugstr(debuglevel, "JIT", "available and enabled");
+            }
         }
         else {
             debugstr(debuglevel, "JIT", "available but disabled");
         }
-    #else
-        if (use_jit == 1) {
-            fprintf(stderr, "JIT is not available in this PCRE2 library\n");
-            return EXIT_FAILURE;
-        }
-    #endif
 
         /* Setup the pcre2 match context */
         match_context = pcre2_match_context_create(NULL);
@@ -477,11 +540,19 @@ int main(int argc, char **argv) {
             fprintf(stderr, "PCRE2 match context creation failed.\n");
             return EXIT_FAILURE;
         }
-        if (match_limit_set == 1 && match_limit > 0) {
-            pcre2_set_match_limit(match_context, match_limit);
+        /*
+         * mod_security2 sets these limits by default: the values come from
+         * SecPcreMatchLimit and SecPcreMatchLimitRecursion, or from the
+         * compiled-in defaults. The tool does the same with its own
+         * defaults, 0 means "use the default of the library".
+         */
+        if (match_limit > 0) {
+            pcre2_set_match_limit(match_context, (uint32_t)match_limit);
+            debugint(debuglevel, "MATCH LIMIT", match_limit);
         }
-        if (match_limit_recursion_set == 1 && match_limit_recursion > 0) {
-            pcre2_set_depth_limit(match_context, match_limit_recursion);
+        if (match_limit_recursion > 0) {
+            pcre2_set_depth_limit(match_context, (uint32_t)match_limit_recursion);
+            debugint(debuglevel, "MATCH LIMIT RECURSION", match_limit_recursion);
         }
     }
 
@@ -494,19 +565,6 @@ int main(int argc, char **argv) {
         ts_diff.tv_sec  = 0;
         ts_diff.tv_nsec = 0;
 
-        PCRE2_SPTR pcre2_s = (PCRE2_SPTR)subject;
-        const PCRE2_SIZE *pcre2_ovector = NULL;
-        PCRE2_SIZE startoffset = 0;
-
-        if (use_old_pcre == 0) {
-            match_data = pcre2_match_data_create_from_pattern(pcre2, NULL);
-            if (match_data == NULL) {
-                pcre2_code_free(pcre2);
-                pcre2 = NULL;
-                fprintf(stderr, "PCRE2 match data creation failed.\n");
-                return EXIT_FAILURE;
-            }
-        }
         clock_gettime(CLOCK_REALTIME, &ts_before);
 #ifdef WITH_OLD_PCRE
         if (use_old_pcre == 1) {
@@ -523,66 +581,16 @@ int main(int argc, char **argv) {
         }
         else {
 #endif
-
-#ifdef PCRE2_CONFIG_JIT
-            if (use_jit == 1) {
-                if (jit_compile_rc == 0) {
-                    rc = pcre2_jit_match(
-                        pcre2,
-                        pcre2_s,
-                        subject_length,
-                        (PCRE2_SIZE)(startoffset),
-                        PCRE2_NOTEMPTY, /* options from re_operators */
-                        match_data,
-                        match_context
-                    );
-                }
-                if (jit_compile_rc != 0 || rc == PCRE2_ERROR_JIT_STACKLIMIT) {
-                    rc = pcre2_match(
-                        pcre2,
-                        pcre2_s,
-                        subject_length,
-                        (PCRE2_SIZE)(startoffset),
-                        (PCRE2_NO_JIT | PCRE2_NOTEMPTY),
-                        match_data,
-                        match_context
-                    );
-                }
-            }
-            else {
-                rc = pcre2_match(
-                    pcre2,
-                    pcre2_s,
-                    subject_length,
-                    (PCRE2_SIZE)(startoffset),
-                    PCRE2_NOTEMPTY, /* options from re_operators */
-                    match_data,
-                    match_context
-                );
-            }
-#else
-            fprintf(stderr, "JIT does not available.\n");
-            rc = pcre2_match(
-                pcre2,
-                pcre2_s,
-                subject_length,
-                (PCRE2_SIZE)(startoffset),
-                PCRE2_NOTEMPTY, /* options from re_operators */
-                match_data,
-                match_context
+            rc = msc2_regexec_pcre2(
+                pcre2,                /* the compiled pattern */
+                match_context,        /* holds the limits */
+                use_jit,
+                jit_compile_rc,
+                subject,              /* the subject string */
+                subject_length,       /* the length of the subject */
+                ovector,              /* output vector for substring information */
+                OVECCOUNT             /* number of elements in the output vector */
             );
-#endif
-
-            PCRE2_SIZE ovecsize = 0; // cppcheck-suppress unreadVariable
-            if (match_data != NULL) {
-                pcre2_ovector = pcre2_get_ovector_pointer(match_data);
-                if (pcre2_ovector != NULL) {
-                    for (int k = 0; ((k < rc) && ((k*2) < ovecsize)); k++) {
-                        ovector[2*k] = pcre2_ovector[2*k];
-                        ovector[2*k+1] = pcre2_ovector[2*k+1];
-                    }
-                }
-            }
 #ifdef WITH_OLD_PCRE
         }
 #endif // WITH_OLD_PCRE
@@ -599,10 +607,6 @@ int main(int argc, char **argv) {
         }
     }
 
-    if (match_data != NULL) {
-        pcre2_match_data_free(match_data);
-    }
-
     if (icnt > 1) {
         show_stat(&ld_diffs[0], icnt);
     }
@@ -610,33 +614,31 @@ int main(int argc, char **argv) {
     // show captured substrings - only once
     if (debuglevel == 1) {
         debuglabel(debuglevel, "CAPTURES");
-        for(ci=0; ci < rc; ci++) {
+        for(ci=0; ci < rc && ci < OVECCOUNT/2; ci++) {
+            int so = ovector[2*ci];
+            int eo = ovector[2*ci+1];
 
-            // "prefix" - the first part of subject if the first match is gt 0
-            if (ovector[2*ci] > 0) {
-                char * tstr = strndup(subject, ovector[2*ci]);
-                printf("%s", tstr);
-                free(tstr);
+            // a group which did not take part in the match has no valid offsets
+            if (so < 0 || eo < so || eo > subject_length) {
+                printf("(group %d is unset)\n", ci);
+                continue;
             }
 
+            // "prefix" - the first part of subject
+            fwrite(subject, 1, so, stdout);
             // colorized substring
-            char * tstr = strndup(subject + ovector[2*ci], ovector[2*ci+1] - ovector[2*ci]);
-            printf(BOLDGREEN "%s" RESET, tstr);
-            free(tstr);
-
-            // "suffix" - the last part of subject if the last match left pos is lt length of subject
-            if (ovector[2*ci+1] < strlen(subject)) {
-                char * tstr2 = strndup(subject + ovector[2*ci+1], strlen(subject) - ovector[2*ci+1]);
-                printf("%s", tstr2);
-                free(tstr2);
-            }
+            fputs(BOLDGREEN, stdout);
+            fwrite(subject + so, 1, eo - so, stdout);
+            fputs(RESET, stdout);
+            // "suffix" - the last part of subject
+            fwrite(subject + eo, 1, subject_length - eo, stdout);
             printf("\n");
         }
 
         // show the ovector elements
         debuglabel(debuglevel, "OVECTOR");
         printf("[");
-        for(ci=0; ci < rc; ci++) {
+        for(ci=0; ci < rc && ci < OVECCOUNT/2; ci++) {
             printf("%d, %d%s", ovector[2*ci], ovector[2*ci+1], ((ci <= rc-2) ? ", " : ""));
         }
         printf("]\n");
