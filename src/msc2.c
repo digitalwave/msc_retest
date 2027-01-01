@@ -120,6 +120,10 @@ static char *strip_slashes(const char *start, int len) {
     char quote = '"';
     int i;
 
+    if (result == NULL) {
+        return NULL;
+    }
+
     for (i = 0; i < len; ++i) {
         if (start[i] == '\\' && (start[i + 1] == '\\'
                                  || (start[i + 1] == quote)))
@@ -379,13 +383,17 @@ int main(int argc, char **argv) {
         pattern[i++] = ci;
     }
     fclose(fp);
-    if (i == FILESIZEMAX && ci != EOF) {
+    if (i == FILESIZEMAX && ci != EOF && ci != '\n' && ci != '\r' && ci != 0) {
         fprintf (stderr, "File too long: %s\n", patternfile);
         return EXIT_FAILURE;
     }
 
     // remove extra slashes
     escaped_pattern = strip_slashes(pattern, strlen(pattern));
+    if (escaped_pattern == NULL) {
+        fprintf(stderr, "Can't allocate memory for the pattern\n");
+        return EXIT_FAILURE;
+    }
 
     // read subject
     //   if filename was given
@@ -399,17 +407,18 @@ int main(int argc, char **argv) {
         while ((ci = fgetc(fp)) != EOF && i < FILESIZEMAX) {
             subject[i++] = ci;
         }
-        subject_length = (int)strlen(subject);
         fclose(fp);
     }
     //   or read from stdin
     else {
         i = 0;
-        while ((ci = getchar()) && ci != EOF && i < FILESIZEMAX) {
+        while ((ci = getchar()) != EOF && i < FILESIZEMAX) {
             subject[i++] = ci;
         }
-        subject_length = (int)strlen(subject);
     }
+    // the subject can contain NUL bytes (eg. after a t:urlDecode), so the
+    // length is the number of the bytes that were read, as in mod_security2
+    subject_length = i;
     if (i == FILESIZEMAX && ci != EOF) {
         fprintf (stderr, "File too long: %s\n", subjectfile);
         return EXIT_FAILURE;
@@ -418,7 +427,11 @@ int main(int argc, char **argv) {
     // show debug informations
     debugstr(debuglevel, "RAW pattern", pattern);
     debugstr(debuglevel, "ESCAPED pattern", escaped_pattern);
-    debugstr(debuglevel, "SUBJECT", subject);
+    if (debuglevel == 1) {
+        debuglabel(debuglevel, "SUBJECT");
+        fwrite(subject, 1, subject_length, stdout);
+        printf("\n");
+    }
 
 #ifdef WITH_OLD_PCRE
     if (use_old_pcre == 1) {
@@ -652,7 +665,12 @@ int main(int argc, char **argv) {
     if (use_old_pcre == 1) {
         pcre_free(re);
         if (pce != NULL) {
+#ifdef PCRE_CONFIG_JIT
+            // this also releases the JIT code
+            pcre_free_study(pce);
+#else
             pcre_free(pce);
+#endif
         }
     }
     else {
