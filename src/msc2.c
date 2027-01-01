@@ -570,7 +570,7 @@ int main(int argc, char **argv) {
         ts_diff.tv_sec  = 0;
         ts_diff.tv_nsec = 0;
 
-        clock_gettime(CLOCK_REALTIME, &ts_before);
+        clock_gettime(CLOCK_MONOTONIC, &ts_before);
 #ifdef WITH_OLD_PCRE
         if (use_old_pcre == 1) {
             rc = pcre_exec(
@@ -600,7 +600,7 @@ int main(int argc, char **argv) {
         }
 #endif // WITH_OLD_PCRE
 
-        clock_gettime(CLOCK_REALTIME, &ts_after);
+        clock_gettime(CLOCK_MONOTONIC, &ts_after);
         timespec_diff(&ts_after, &ts_before, &ts_diff);
         translate_error(use_old_pcre, rc, rcerror, sizeof(rcerror));
         debuglabel(debuglevel, "RESULT");

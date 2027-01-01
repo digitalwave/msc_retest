@@ -211,13 +211,13 @@ int main(int argc, char ** argv) {
         ts_diff.tv_sec  = 0;
         ts_diff.tv_nsec = 0;
 
-        clock_gettime(CLOCK_REALTIME, &ts_before);
+        clock_gettime(CLOCK_MONOTONIC, &ts_before);
 
         captures.clear();
         RegexResult res = re->searchOneMatch(subject, captures, match_limit);
         rc = captures.size();
 
-        clock_gettime(CLOCK_REALTIME, &ts_after);
+        clock_gettime(CLOCK_MONOTONIC, &ts_after);
         timespec_diff(&ts_after, &ts_before, &ts_diff);
 
         // report the errors after the measurement, the output is not part of it;
