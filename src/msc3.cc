@@ -18,9 +18,10 @@ void showhelp(const char * name) {
     std::cout << "\t-n N\titerate pcre_regex as Nth times. Default value is 1." << std::endl;
     std::cout << "\t-t T\tExpects a float value; if the (last) pcre_exec time is greater than this," << std::endl;
     std::cout << "\t    \tthe exit status of program will non-zero." << std::endl;
-    std::cout << "\t-m M\tSet value M for the pcre_match_limit for pcre_extra. Default value is 1000." << std::endl;
+    std::cout << "\t-m M\tSet value M for the match limit (SecPcreMatchLimit). Default value is 1000," << std::endl;
+    std::cout << "\t    \t0 means the directive is not set (default of the PCRE library)." << std::endl;
     std::cout << "\t-q\tDon't show match details and timing." << std::endl;
-#ifdef HAVE_PCRE2
+#ifdef WITH_OLD_PCRE
     std::cout << "\t-1  \tuse OLD PCRE engine." << std::endl;
 #endif
     std::cout << "\t-d  \tShow detailed information." << std::endl;
@@ -31,7 +32,7 @@ int main(int argc, char ** argv) {
     RegexBase *re;
     char rcerror[100] = "";
     char * patternfile = NULL, * subjectfile = NULL;
-    char c;
+    int c;   // getopt() returns int; `char` is unsigned on several platforms
     int icnt = 1, rc = 0;
     float time_limit = 0.0;
     int debuglevel = 0;  // may be later we can use different level...
@@ -54,22 +55,19 @@ int main(int argc, char ** argv) {
                 showhelp(argv[0]);
                 return EXIT_SUCCESS;
             case 'm':
-                match_limit = atoi(optarg);
-                if (match_limit < 0 || match_limit > 100000) {
-                    std::cerr << "Ohh... Try to pass for '-m' an integer between 0 and 100000" << std::endl;
+                if (parse_int_arg(optarg, 0, INT_MAX, &match_limit) != 0) {
+                    std::cerr << "Ohh... Try to pass for '-m' an integer between 0 and " << INT_MAX << std::endl;
                     return EXIT_FAILURE;
                 }
                 break;
             case 'n':
-                icnt = atoi(optarg);
-                if (icnt <= 0 || icnt > INT_MAX) {
+                if (parse_int_arg(optarg, 1, INT_MAX, &icnt) != 0) {
                     std::cerr << "Ohh... Try to pass for '-n' an integer between 1 and " << INT_MAX << std::endl;
                     return EXIT_FAILURE;
                 }
                 break;
             case 't':
-                time_limit = atof(optarg);
-                if (time_limit <= 0.0) {
+                if (parse_positive_float_arg(optarg, &time_limit) != 0) {
                     fprintf(stderr, "Ohh... Time limit should be positive value.\n");
                     return EXIT_FAILURE;
                 }
@@ -90,14 +88,14 @@ int main(int argc, char ** argv) {
                 quiet = 1;
                 break;
             case '?':
-                if (optopt == 'n' || optopt == 't') {
+                if (optopt == 'n' || optopt == 'm' || optopt == 't') {
                     std::cerr << "Option -" << (char)optopt << " requires an argument." << std::endl;
                 }
                 else if (isprint (optopt)) {
                     std::cerr << "Unknown option `-" << (char)optopt << "'." << std::endl;
                 }
                 else {
-                    std::cerr << "Unknown option character `\\x%x'." << std::endl;
+                    std::cerr << "Unknown option character `\\x" << std::hex << optopt << std::dec << "'." << std::endl;
                 }
                 return EXIT_FAILURE;
             default:
@@ -126,12 +124,6 @@ int main(int argc, char ** argv) {
     }
 
 #ifdef WITH_OLD_PCRE
-#ifndef PCRE_EXTRA_MATCH_LIMIT
-        if (match_limit_set == 1) {
-            std::cerr << "Match limit is not available in old PCRE" << std::endl;
-            return EXIT_FAILURE;
-        }
-#endif
     if (use_old_pcre == 1) {
         debugvalue(debuglevel, std::string("PCRE"), std::string("OLD"));
     }
@@ -145,11 +137,12 @@ int main(int argc, char ** argv) {
     // read pattern
     std::ifstream pattf(patternfile);
     std::string pattern;
-    if (pattf) {
+    if (pattf && !is_directory(patternfile)) {
         getline(pattf, pattern);
     }
     else {
-        std::cout << "Can't open file: " << patternfile << std::endl;
+        std::cerr << "Can't open file: " << patternfile << std::endl;
+        return EXIT_FAILURE;
     }
 
     debugvalue(debuglevel, std::string("PATTERN"), pattern);
@@ -159,12 +152,13 @@ int main(int argc, char ** argv) {
     //   if filename was given
     if (strcmp(subjectfile, "-") != 0) {
         std::ifstream subjf(subjectfile);
-        if (subjf) {
+        if (subjf && !is_directory(subjectfile)) {
             subject.assign((std::istreambuf_iterator<char>(subjf)),
                                 (std::istreambuf_iterator<char>()));
         }
         else {
-            std::cout << "Can't open file: " << subjectfile << std::endl;
+            std::cerr << "Can't open file: " << subjectfile << std::endl;
+            return EXIT_FAILURE;
         }
     }
     //   or read from stdin

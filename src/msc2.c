@@ -23,17 +23,13 @@ void showhelp(const char * name) {
     printf("You can pass subject through stdin, just give the '-' as subjectfile or leave it.\n\n");
     printf("OPTIONS:\n");
     printf("\t-h\tThis help\n");
-#ifdef PCRE_CONFIG_JIT
     printf("\t-j\tUse JIT (if available). Default is NO.\n");
-#endif
     printf("\t-s\tIgnore using of pcre_study function. Default is NO.\n");
     printf("\t-n N\titerate pcre_regex as Nth times. Default value is 1.\n");
-#ifdef PCRE_EXTRA_MATCH_LIMIT
-    printf("\t-m M\tSet value M for the pcre_match_limit for pcre_extra. Default value is 1000.\n");
-#endif
-#ifdef PCRE_EXTRA_MATCH_LIMIT_RECURSION
-    printf("\t-r R\tSet value R for the pcre_match_limit_recursion for pcre_extra. Default value is 1000.\n");
-#endif
+    printf("\t-m M\tSet value M for the match limit (SecPcreMatchLimit). Default value is 1000,\n");
+    printf("\t    \t0 means the default of the PCRE library.\n");
+    printf("\t-r R\tSet value R for the match limit recursion (SecPcreMatchLimitRecursion).\n");
+    printf("\t    \tDefault value is 1000, 0 means the default of the PCRE library.\n");
 #ifdef WITH_OLD_PCRE
     printf("\t-1  \tuse OLD PCRE engine.\n");
 #endif
@@ -210,7 +206,7 @@ int main(int argc, char **argv) {
     int rc = 0, i, icnt = 1;
     int pijit; // cppcheck-suppress unusedVariable
     char rcerror[100] = "";
-    char c;
+    int c;   // getopt() returns int; `char` is unsigned on several platforms
     int ci;
     int use_jit = 0;
     int use_study = 1;
@@ -249,17 +245,15 @@ int main(int argc, char **argv) {
                 use_jit = 1;
                 break;
             case 'm':
-                match_limit = atoi(optarg);
-                if (match_limit < 0 || icnt > 100000) {
-                    fprintf(stderr, "Ohh... Try to pass for '-m' an integer between 0 and 100000\n");
+                if (parse_int_arg(optarg, 0, INT_MAX, &match_limit) != 0) {
+                    fprintf(stderr, "Ohh... Try to pass for '-m' an integer between 0 and %d\n", INT_MAX);
                     return EXIT_FAILURE;
                 }
                 match_limit_set = 1;
                 break;
             case 'r':
-                match_limit_recursion = atoi(optarg);
-                if (match_limit_recursion < 0 || icnt > 100000) {
-                    fprintf(stderr, "Ohh... Try to pass for '-r' an integer between 0 and 100000\n");
+                if (parse_int_arg(optarg, 0, INT_MAX, &match_limit_recursion) != 0) {
+                    fprintf(stderr, "Ohh... Try to pass for '-r' an integer between 0 and %d\n", INT_MAX);
                     return EXIT_FAILURE;
                 }
                 match_limit_recursion_set = 1;
@@ -268,15 +262,13 @@ int main(int argc, char **argv) {
                 use_study = 0;
                 break;
             case 'n':
-                icnt = atoi(optarg);
-                if (icnt <= 0 || icnt > INT_MAX) {
+                if (parse_int_arg(optarg, 1, INT_MAX, &icnt) != 0) {
                     fprintf(stderr, "Ohh... Try to pass for '-n' an integer between 1 and %d\n", INT_MAX);
                     return EXIT_FAILURE;
                 }
                 break;
             case 't':
-                time_limit = atof(optarg);
-                if (time_limit <= 0.0) {
+                if (parse_positive_float_arg(optarg, &time_limit) != 0) {
                     fprintf(stderr, "Ohh... Time limit should be positive value.\n");
                     return EXIT_FAILURE;
                 }
@@ -370,7 +362,7 @@ int main(int argc, char **argv) {
     }
 
     // read pattern
-    fp = fopen(patternfile, "r");
+    fp = is_directory(patternfile) ? NULL : fopen(patternfile, "r");
     if (fp == NULL) {
         fprintf(stderr, "Can't open file: %s\n", patternfile);
         return EXIT_FAILURE;
@@ -398,7 +390,7 @@ int main(int argc, char **argv) {
     // read subject
     //   if filename was given
     if (strcmp(subjectfile, "-") != 0) {
-        fp = fopen(subjectfile, "r");
+        fp = is_directory(subjectfile) ? NULL : fopen(subjectfile, "r");
         if (fp == NULL) {
             fprintf(stderr, "Can't open file: %s\n", subjectfile);
             return EXIT_FAILURE;
